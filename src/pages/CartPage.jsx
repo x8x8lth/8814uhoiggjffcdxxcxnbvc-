@@ -359,7 +359,7 @@ function CartPage() {
             <Text mb={3}>До сплати: {receipt?.finalPrice} ₴</Text>
             {receipt?.pointsPending > 0 && (
                 <Box bg="#FF0080" color="white" p={3} borderRadius="12px" fontWeight="bold">
-                    Після оплати буде нараховано +{receipt.pointsPending} балів.
+                    Вам нараховано +{receipt.pointsPending} балів.
                 </Box>
             )}
           </ModalBody>

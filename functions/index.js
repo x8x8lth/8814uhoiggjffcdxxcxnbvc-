@@ -139,10 +139,21 @@ exports.createOrder = onCall(callable, async (r) => {
       uid,
       spent: pricing.discount,
       earned: pricing.pointsPending,
-      settled: false,
+      settled: true,
+      settledStatus: "credited_on_order",
+      settledAt: timestamp(),
     });
-    if (pricing.discount)
-      tx.set(wallet, { balance: balance - pricing.discount }, { merge: true });
+
+    if (wallet && (pricing.discount || pricing.pointsPending)) {
+      tx.set(
+        wallet,
+        {
+          balance:
+            balance - pricing.discount + pricing.pointsPending,
+        },
+        { merge: true },
+      );
+    }
     return summary;
   });
 });
