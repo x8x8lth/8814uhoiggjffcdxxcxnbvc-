@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "eslint .",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test tests/pricing.test.cjs",
+    "test:emulator": "firebase emulators:exec --project demo-smokehouse --only auth,firestore,functions \"node --test tests/emulator.test.cjs\""
   },
   "dependencies": {
     "@chakra-ui/icons": "^2.2.4",
@@ -33,6 +35,7 @@
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
     "globals": "^16.5.0",
-    "vite": "^5.0.0"
+    "vite": "^5.0.0",
+    "firebase-tools": "15.38.1"
   }
 }

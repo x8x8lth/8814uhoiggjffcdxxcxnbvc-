@@ -1,3 +1,4 @@
+import { callShop } from '../shopApi'
 import React, { useState, useEffect } from 'react'
 import { 
   Box, Container, Heading, Flex, Text, VStack, HStack, Button, 
@@ -5,7 +6,7 @@ import {
   ModalHeader, ModalFooter, ModalBody, ModalCloseButton, 
   FormControl, FormLabel, Input, Textarea, useDisclosure, useToast, Grid 
 } from '@chakra-ui/react'
-import { collection, getDocs, query, orderBy, addDoc, serverTimestamp } from "firebase/firestore"
+import { collection, getDocs, query, orderBy } from "firebase/firestore"
 import { db } from '../firebase'
 import { useAuth } from '../context/AuthContext'
 
@@ -56,11 +57,11 @@ const StarRating = ({ rating, setRating }) => {
 function ReviewsPage() {
   const [reviews, setReviews] = useState([])
   const [loading, setLoading] = useState(true)
-  const { currentUser } = useAuth()
+  const { currentUser, loginWithGoogle } = useAuth()
   const { isOpen, onOpen, onClose } = useDisclosure()
   const toast = useToast()
 
-  const [authorName, setAuthorName] = useState('')
+  const authorName = currentUser?.displayName || 'Користувач'
   const [reviewText, setReviewText] = useState('')
   const [ratingSite, setRatingSite] = useState(5)
   const [ratingDelivery, setRatingDelivery] = useState(5)
@@ -92,27 +93,29 @@ function ReviewsPage() {
     fetchReviews()
   }, [])
 
-  useEffect(() => {
-    if (currentUser?.displayName) {
-      setAuthorName(currentUser.displayName)
+  const openReview = async () => {
+    try {
+      if (!currentUser) await loginWithGoogle()
+      onOpen()
+    } catch {
+      toast({title: 'Увійдіть, щоб залишити відгук.', status: 'info'})
     }
-  }, [currentUser])
+  }
 
   const submitReview = async () => {
-    if (!authorName.trim() || !reviewText.trim()) {
+    if (!currentUser || !reviewText.trim()) {
       toast({ title: "Заповніть всі поля!", status: "error", position: "top", duration: 2000 })
       return
     }
     setIsSubmitting(true)
     try {
-      await addDoc(collection(db, "store_reviews"), {
-        authorName: authorName.trim(),
+      await callShop("publishReview", {
+        type: "store",
         text: reviewText.trim(),
         ratingSite,
         ratingDelivery,
         ratingStore,
-        ratingConsultation,
-        createdAt: serverTimestamp()
+        ratingConsultation
       })
       toast({ title: "Відгук успішно додано!", status: "success", position: "top", duration: 3000 })
       setReviewText('')
@@ -179,7 +182,7 @@ function ReviewsPage() {
             </Heading>
             <Text color="gray.500" fontSize="sm" fontWeight="bold" mb={6}>Усього оцінок: {totalReviews}</Text>
             
-            <Button size="md" bg="#FF0080" color="white" borderRadius="12px" h="48px" px={8} fontSize="md" _hover={{ bg: "black" }} onClick={onOpen}>
+            <Button size="md" bg="#FF0080" color="white" borderRadius="12px" h="48px" px={8} fontSize="md" _hover={{ bg: "black" }} onClick={openReview}>
               Залишити відгук
             </Button>
           </Flex>
@@ -216,7 +219,7 @@ function ReviewsPage() {
         {reviews.length === 0 ? (
           <Center h="300px" border="2px dashed gray" borderRadius="24px" flexDirection="column">
             <Text fontSize="xl" color="gray.500" mb={4}>Тут поки що порожньо 😔</Text>
-            <Button onClick={onOpen} colorScheme="pink">Станьте першим!</Button>
+            <Button onClick={openReview} colorScheme="pink">Станьте першим!</Button>
           </Center>
         ) : (
           <SimpleGrid columns={{ base: 1, md: 2, lg: 3 }} gap={8}>
@@ -269,7 +272,7 @@ function ReviewsPage() {
                 <FormLabel fontWeight="bold" fontSize="sm">Ваше ім'я</FormLabel>
                 <Input 
                   value={authorName} 
-                  onChange={(e) => setAuthorName(e.target.value)} 
+                  isReadOnly 
                   placeholder="Як до вас звертатись?" 
                   borderRadius="12px" 
                   border="2px solid black" 
@@ -300,7 +303,7 @@ function ReviewsPage() {
               <FormControl>
                 <FormLabel fontWeight="bold" fontSize="sm">Коментар</FormLabel>
                 <Textarea 
-                  value={reviewText} 
+                  maxLength={2000} value={reviewText} 
                   onChange={(e) => setReviewText(e.target.value)} 
                   placeholder="Що сподобалось, а що варто покращити?" 
                   borderRadius="12px" 

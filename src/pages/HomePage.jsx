@@ -1,3 +1,4 @@
+import { callShop } from '../shopApi'
 import React, { useState, useEffect, useMemo } from 'react'
 import {
   Box, Heading, Flex, Container, Divider, Text, Spinner, Center,
@@ -15,7 +16,7 @@ import HomeCarousel from '../components/HomeCarousel'
 import { fetchProducts } from '../sheets'
 import { useAuth } from '../context/AuthContext'
 
-import { collection, getDocs, query, orderBy, limit, addDoc, serverTimestamp } from "firebase/firestore"
+import { collection, getDocs, query, orderBy, limit } from "firebase/firestore"
 import { db } from '../firebase'
 
 // ============================================================
@@ -1102,11 +1103,11 @@ const StoreReviewsSection = () => {
 
   const cardsVisible = useBreakpointValue({ base: 1, sm: 2, md: 3, lg: 3, xl: 3 }) || 3
 
-  const { currentUser } = useAuth()
+  const { currentUser, loginWithGoogle } = useAuth()
   const { isOpen, onOpen, onClose } = useDisclosure()
   const toast = useToast()
 
-  const [authorName, setAuthorName] = useState('')
+  const authorName = currentUser?.displayName || 'Користувач'
   const [reviewText, setReviewText] = useState('')
   const [ratingSite, setRatingSite] = useState(5)
   const [ratingDelivery, setRatingDelivery] = useState(5)
@@ -1136,27 +1137,29 @@ const StoreReviewsSection = () => {
     fetchReviews()
   }, [])
 
-  useEffect(() => {
-    if (currentUser?.displayName) {
-      setAuthorName(currentUser.displayName)
+  const openReview = async () => {
+    try {
+      if (!currentUser) await loginWithGoogle()
+      onOpen()
+    } catch {
+      toast({title: 'Увійдіть, щоб залишити відгук.', status: 'info'})
     }
-  }, [currentUser])
+  }
 
   const submitReview = async () => {
-    if (!authorName.trim() || !reviewText.trim()) {
+    if (!currentUser || !reviewText.trim()) {
       toast({ title: "Заповніть всі поля!", status: "error", position: "top", duration: 2000 })
       return
     }
     setIsSubmitting(true)
     try {
-      await addDoc(collection(db, "store_reviews"), {
-        authorName: authorName.trim(),
+      await callShop("publishReview", {
+        type: "store",
         text: reviewText.trim(),
         ratingSite,
         ratingDelivery,
         ratingStore,
-        ratingConsultation,
-        createdAt: serverTimestamp()
+        ratingConsultation
       })
       toast({ title: "Відгук успішно додано! Дякуємо!", status: "success", position: "top", duration: 3000 })
       setReviewText('')
@@ -1168,7 +1171,7 @@ const StoreReviewsSection = () => {
       fetchReviews()
     } catch (error) {
       console.error(error)
-      toast({ title: "Помилка збереження. Перевірте Firebase Rules.", status: "error", position: "top", duration: 4000 })
+      toast({ title: "Помилка збереження відгуку.", status: "error", position: "top", duration: 4000 })
     }
     setIsSubmitting(false)
   }
@@ -1214,7 +1217,7 @@ const StoreReviewsSection = () => {
           <Link to="/reviews" style={{ color: '#FF0080', textDecoration: 'underline', fontSize: '14px', fontWeight: 'bold' }}>
             Дивитись всі відгуки
           </Link>
-          <Button size="md" bg="#FF0080" color="white" borderRadius="12px" _hover={{ bg: "black" }} onClick={onOpen}>
+          <Button size="md" bg="#FF0080" color="white" borderRadius="12px" _hover={{ bg: "black" }} onClick={openReview}>
             Залишити відгук
           </Button>
         </Flex>
@@ -1224,7 +1227,7 @@ const StoreReviewsSection = () => {
       {reviews.length === 0 ? (
          <Center h="150px" border="2px dashed #eee" borderRadius="24px" flexDirection="column">
             <Text color="gray.400" mb={2}>Поки немає відгуків.</Text>
-            <Button size="sm" onClick={onOpen} variant="outline" colorScheme="pink">Будьте першим!</Button>
+            <Button size="sm" onClick={openReview} variant="outline" colorScheme="pink">Будьте першим!</Button>
          </Center>
       ) : (
         <Box position="relative" px={{ base: 0, md: 10 }}>
@@ -1323,7 +1326,7 @@ const StoreReviewsSection = () => {
                 <FormLabel fontWeight="bold" fontSize="sm">Ваше ім'я</FormLabel>
                 <Input
                   value={authorName}
-                  onChange={(e) => setAuthorName(e.target.value)}
+                  isReadOnly
                   placeholder="Як до вас звертатись?"
                   borderRadius="12px"
                   border="2px solid black"
@@ -1354,7 +1357,7 @@ const StoreReviewsSection = () => {
               <FormControl>
                 <FormLabel fontWeight="bold" fontSize="sm">Коментар</FormLabel>
                 <Textarea
-                  value={reviewText}
+                  maxLength={2000} value={reviewText}
                   onChange={(e) => setReviewText(e.target.value)}
                   placeholder="Що сподобалось, а що варто покращити?"
                   borderRadius="12px"

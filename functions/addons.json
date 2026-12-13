@@ -1,0 +1,5 @@
+[
+  { "id": "glycerin", "name": "Гліцерин", "price": 0, "defaultChecked": true },
+  { "id": "ice", "name": "Ice booster", "price": 30, "defaultChecked": false },
+  { "id": "sour", "name": "Sour booster", "price": 30, "defaultChecked": false }
+]

@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, useRef } from 'react'
 import { 
   Box, Heading, Text, VStack, HStack, Button, Input, Divider, 
   FormControl, FormLabel, Image, Center, Flex, IconButton, useToast,
@@ -11,17 +11,19 @@ import { Link, useNavigate } from 'react-router-dom'
 import { useCart } from '../context/CartContext'
 import { useAuth } from '../context/AuthContext' 
 import { searchCity, getWarehouses } from '../novaPoshta'
-// 👇 ДОДАНО: collection, addDoc, serverTimestamp
-import { doc, updateDoc, increment, collection, addDoc, serverTimestamp } from "firebase/firestore" 
-import { db } from '../firebase'
+import { callShop } from '../shopApi'
 
 function CartPage() {
-  const { cart, removeFromCart, increaseQuantity, decreaseQuantity, totalPrice, clearCart } = useCart()
+  const { cart, removeFromCart, increaseQuantity, decreaseQuantity, totalPrice, clearCart, refreshPrices } = useCart()
   const { currentUser, userData } = useAuth() 
   const toast = useToast()
   const navigate = useNavigate()
   const { isOpen, onOpen, onClose } = useDisclosure()
 
+  const [receipt, setReceipt] = useState(null)
+  const [submitting, setSubmitting] = useState(false)
+  const busy = useRef(false)
+  const lookup = useRef(0)
   const [usePoints, setUsePoints] = useState(false)
 
   const [formData, setFormData] = useState({
@@ -38,8 +40,8 @@ function CartPage() {
   const potentialPoints = cart.reduce((acc, item) => acc + (item.points || 0) * (item.quantity || 1), 0)
   const pointsToEarn = usePoints ? 0 : potentialPoints
   const userBalance = userData?.balance || 0
-  const discount = usePoints ? Math.min(userBalance, totalPrice) : 0
-  const finalPrice = totalPrice - discount
+  const discount = usePoints ? Math.min(userBalance, Math.floor(Math.round(totalPrice * 100) / 100)) : 0
+  const finalPrice = Math.round((totalPrice - discount) * 100) / 100
 
   const handleInputChange = (e) => {
     const { name, value } = e.target
@@ -50,23 +52,38 @@ function CartPage() {
     const value = e.target.value;
     setFormData(prev => ({ ...prev, cityName: value, cityRef: '', department: '' })); 
     setWarehouses([]);
-    if (value.length > 2) {
-      setIsSearching(true);
-      const results = await searchCity(value);
-      setCities(results);
-      setIsSearching(false);
-    } else {
-      setCities([]);
+    const generation = ++lookup.current
+    setCities([])
+    setIsSearching(false)
+    setIsLoadingWarehouses(false)
+    if (value.trim().length < 3) return
+    setIsSearching(true)
+    await new Promise(resolve => setTimeout(resolve, 300))
+    if (generation !== lookup.current) return
+    try {
+      const results = await searchCity(value.trim())
+      if (generation === lookup.current) setCities(results)
+    } catch {
+      if (generation === lookup.current) showPinkToast("Не вдалося завантажити міста. Спробуйте ще раз.")
+    } finally {
+      if (generation === lookup.current) setIsSearching(false)
     }
   }
 
   const selectCity = async (city) => {
-    setFormData(prev => ({ ...prev, cityName: city.label, cityRef: city.value }));
-    setCities([]); 
-    setIsLoadingWarehouses(true);
-    const deps = await getWarehouses(city.value);
-    setWarehouses(deps);
-    setIsLoadingWarehouses(false);
+    const generation = ++lookup.current
+    setFormData(prev => ({ ...prev, cityName: city.label, cityRef: city.value, department: '' }))
+    setCities([])
+    setWarehouses([])
+    setIsLoadingWarehouses(true)
+    try {
+      const deps = await getWarehouses(city.value)
+      if (generation === lookup.current) setWarehouses(deps)
+    } catch {
+      if (generation === lookup.current) showPinkToast("Не вдалося завантажити відділення. Оберіть місто повторно.")
+    } finally {
+      if (generation === lookup.current) setIsLoadingWarehouses(false)
+    }
   }
 
   const showPinkToast = (title, status = 'error') => {
@@ -103,119 +120,42 @@ function CartPage() {
       return
     }
 
-    // 👇 ЗБЕРЕЖЕННЯ ЗАМОВЛЕННЯ В FIREBASE
+    if (busy.current) return
+    busy.current = true
+    setSubmitting(true)
     try {
-      await addDoc(collection(db, "orders"), {
-        customer: {
-          firstName: formData.firstName,
-          lastName: formData.lastName,
-          middleName: formData.middleName,
-          phone: formData.phone,
-          telegram: formData.telegram,
-          email: formData.email
-        },
-        shipping: {
-          city: formData.cityName,
-          department: formData.department
-        },
-        payment: formData.payment,
-        comment: formData.comment,
-        items: cart.map(item => ({
-          id: item.originalId || item.id,
-          name: item.fullName ? item.fullName : (item.flavor ? `${item.name} (${item.flavor})` : item.name),
-          price: item.price,
-          quantity: item.quantity || 1,
-          options: item.selectedOptions || []
-        })),
-        totalPrice: totalPrice,
-        discount: discount,
-        finalPrice: finalPrice,
-        status: "new",
-        userId: currentUser ? currentUser.uid : "guest",
-        createdAt: serverTimestamp()
-      });
-      console.log("Замовлення успішно збережено в Firebase");
-    } catch (fbError) {
-      console.error("Помилка запису в Firebase:", fbError);
-      // Якщо база впала (наприклад через ліміти), замовлення все одно полетить у ТГ нижче
-    }
-
-    const TELEGRAM_TOKEN = import.meta.env.VITE_TELEGRAM_TOKEN;
-    const CHAT_ID = import.meta.env.VITE_TELEGRAM_CHAT_ID;
-
-    const cartItemsText = cart.map(i => {
-        let optionsText = '';
-        if (i.selectedOptions && i.selectedOptions.length > 0) {
-            optionsText = `\n    └ ➕ ${i.selectedOptions.map(o => o.name).join(', ')}`;
-        }
-        
-        const displayName = i.fullName ? i.fullName : (i.flavor ? `${i.name} (${i.flavor})` : i.name);
-        
-        return `— ${displayName} (${i.quantity} шт) - ${i.price} грн${optionsText}`;
-    }).join('\n');
-
-    const text = `
-🔥 *НОВЕ ЗАМОВЛЕННЯ!*
-👤 *Клієнт:* ${formData.lastName} ${formData.firstName}
-📞 *Телефон:* ${formData.phone}
-✈️ *Telegram:* ${formData.telegram}
-
-💰 *СУМА:* ${totalPrice} грн
-🎁 *Бали:* ${usePoints ? `Списано ${discount} (нові не нараховані)` : 'Не списано'}
-💵 *ДО СПЛАТИ:* ${finalPrice} грн
-⭐ *Нарахувати:* +${pointsToEarn} балів
-
-🚚 *Доставка:* ${formData.cityName}, ${formData.department}
-💳 *Оплата:* ${formData.payment === 'cod' ? 'Накладений' : 'Карта'}
-💬 *Комент:* ${formData.comment || "-"}
-
-🛒 *ТОВАРИ:*
-${cartItemsText}
-    `;
-
-    try {
-      if (TELEGRAM_TOKEN && CHAT_ID) {
-          const replyMarkup = {
-            inline_keyboard: [
-              [
-                { text: "✅ Підтвердити", callback_data: "ORDER_CONFIRM" },
-                { text: "❌ Скасувати", callback_data: "ORDER_CANCEL" }
-              ]
-            ]
-          };
-
-          await fetch(`https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ 
-                chat_id: CHAT_ID, 
-                text: text, 
-                parse_mode: 'Markdown',
-                reply_markup: replyMarkup 
-            })
-          });
+      const lines = cart.map(item => ({
+        id: String(item.originalId || item.id), quantity: item.quantity || 1,
+        options: item.category === 'liquids' ? (item.selectedOptions || []).map(option => option.id) : []
+      }))
+      const spend = Boolean(currentUser && usePoints)
+      const intent = JSON.stringify([currentUser?.uid || null, lines, formData, spend])
+      const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(intent))
+      const fingerprint = Array.from(new Uint8Array(bytes), x => x.toString(16).padStart(2, '0')).join('')
+      let attempt = JSON.parse(sessionStorage.getItem('checkoutAttempt') || 'null')
+      if (attempt?.fingerprint !== fingerprint) {
+        attempt = {fingerprint, requestId: crypto.randomUUID(), expectedCents: Math.round(finalPrice * 100)}
+        sessionStorage.setItem('checkoutAttempt', JSON.stringify(attempt))
       }
-
-      if (currentUser) {
-        const userRef = doc(db, "users", currentUser.uid);
-        if (usePoints && discount > 0) {
-            await updateDoc(userRef, { balance: increment(-discount) });
-        }
-        if (pointsToEarn > 0) {
-            await updateDoc(userRef, { balance: increment(pointsToEarn) });
-        }
-      }
-
-      onOpen();
-      
+      const result = await callShop('createOrder', {requestId: attempt.requestId, expectedCents: attempt.expectedCents,
+        items: lines, form: formData, usePoints: spend})
+      setReceipt(result)
+      onOpen()
     } catch (error) {
-      console.error(error);
-      showPinkToast("Помилка! Спробуйте ще раз", "error");
-      onOpen();
+      if (error.code === 'functions/failed-precondition') {
+        sessionStorage.removeItem('checkoutAttempt')
+        await refreshPrices()
+      }
+      const actionable = ['functions/failed-precondition','functions/invalid-argument','functions/resource-exhausted']
+      showPinkToast(actionable.includes(error.code) ? error.message : "Не отримали підтвердження. Повторіть спробу з тими самими даними.")
+    } finally {
+      busy.current = false
+      setSubmitting(false)
     }
   }
 
   const handleCloseSuccess = () => {
+    sessionStorage.removeItem("checkoutAttempt");
     clearCart(); 
     onClose();
     navigate('/');
@@ -372,7 +312,7 @@ ${cartItemsText}
                                 }}
                             />
                         </Flex>
-                        <Text fontSize="sm" color="gray.500">Списати {Math.min(userBalance, totalPrice)} балів?</Text>
+                        <Text fontSize="sm" color="gray.500">Списати {Math.min(userBalance, Math.floor(Math.round(totalPrice * 100) / 100))} балів?</Text>
                         {usePoints && <Text fontSize="xs" color="red.400" mt={1}>При списанні балів нові бали за це замовлення не нараховуються.</Text>}
                     </Box>
                 )}
@@ -385,7 +325,7 @@ ${cartItemsText}
                     
                     {currentUser && (
                           <Flex justify="space-between" color={usePoints ? "gray.400" : "#FF0080"}>
-                             <Text>Буде нараховано:</Text>
+                             <Text>Після оплати:</Text>
                              <Text fontWeight="bold">
                                   {usePoints ? "0 (при списанні)" : `+ ${pointsToEarn} балів`}
                              </Text>
@@ -396,7 +336,7 @@ ${cartItemsText}
                     <Flex justify="space-between" fontSize="xl" fontWeight="900"><Text>ДО СПЛАТИ:</Text><Text>{finalPrice} ₴</Text></Flex>
                 </VStack>
 
-                <Button w="full" h="60px" bg="#FF0080" color="white" fontSize="xl" borderRadius="16px" _hover={{ bg: "black" }} onClick={handleOrder}>ПІДТВЕРДИТИ</Button>
+                <Button w="full" h="60px" bg="#FF0080" color="white" fontSize="xl" borderRadius="16px" _hover={{ bg: "black" }} isLoading={submitting} onClick={handleOrder}>ПІДТВЕРДИТИ</Button>
             </VStack>
            </Box>
         </Box>
@@ -415,9 +355,11 @@ ${cartItemsText}
             <Text fontSize="lg" mb={4} fontWeight="bold">Дякуємо, {formData.firstName}!</Text>
             <Text color="gray.600" mb={6}>Менеджер зв'яжеться з вами найближчим часом.</Text>
             
-            {currentUser && pointsToEarn > 0 && (
+            <Text fontSize="xs" color="gray.500" overflowWrap="anywhere" mb={2}>Номер замовлення: {receipt?.orderId}</Text>
+            <Text mb={3}>До сплати: {receipt?.finalPrice} ₴</Text>
+            {receipt?.pointsPending > 0 && (
                 <Box bg="#FF0080" color="white" p={3} borderRadius="12px" fontWeight="bold">
-                    Вам нараховано +{pointsToEarn} балів! 🎉
+                    Після оплати буде нараховано +{receipt.pointsPending} балів.
                 </Box>
             )}
           </ModalBody>

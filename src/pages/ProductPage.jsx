@@ -15,11 +15,7 @@ import { fetchProducts } from '../sheets'
 import ProductCard from '../components/ProductCard'
 import ProductReviews from '../components/ProductReviews'
 
-const ADDONS = [
-    { id: 'glycerin', name: 'Гліцерин', price: 0, defaultChecked: true },
-    { id: 'ice', name: 'Ice booster', price: 30, defaultChecked: false },
-    { id: 'sour', name: 'Sour booster', price: 30, defaultChecked: false },
-]
+import ADDONS from '../../functions/addons.json'
 
 const getVariantLabel = (p) => {
   if (!p) return "Варіант"
@@ -139,7 +135,7 @@ function ProductPage() {
 
   const handleBuy = () => {
     if (product) {
-        const selectedOptions = ADDONS.filter(addon => addonsState[addon.id])
+        const selectedOptions = product.category === 'liquids' ? ADDONS.filter(addon => addonsState[addon.id]) : []
         addToCart(product, parseInt(qty), selectedOptions)
 
         toast({
@@ -174,7 +170,7 @@ function ProductPage() {
 
   // 👇 ДОДАНО: Множимо загальну ціну на обрану кількість 👇
   const currentPrice = product ? (
-      (parseInt(product.price) + ADDONS.reduce((sum, addon) => addonsState[addon.id] ? sum + addon.price : sum, 0)) * qty
+      (Number(product.price) + ADDONS.reduce((sum, addon) => product.category === 'liquids' && addonsState[addon.id] ? sum + addon.price : sum, 0)) * qty
   ) : 0
 
   if (loading) return <Center h="80vh"><Spinner size="xl" thickness='4px' /></Center>

@@ -7,8 +7,10 @@ import {
   signInWithEmailAndPassword,
   updateProfile 
 } from "firebase/auth";
-import { doc, setDoc, getDoc, onSnapshot } from "firebase/firestore"; 
+import { doc, onSnapshot } from "firebase/firestore"; 
 import { auth, googleProvider, db } from "../firebase";
+
+import { callShop } from "../shopApi";
 
 const AuthContext = createContext();
 
@@ -29,11 +31,8 @@ export function AuthProvider({ children }) {
     const result = await createUserWithEmailAndPassword(auth, email, password);
     await updateProfile(result.user, { displayName: name });
     
-    await setDoc(doc(db, "users", result.user.uid), {
-      balance: 0,
-      email: email,
-      name: name
-    });
+    await result.user.getIdToken(true);
+    await callShop("ensureProfile", {}).catch(() => console.warn("Профіль тимчасово недоступний."));
   }
 
   function loginWithEmail(email, password) {
@@ -45,38 +44,20 @@ export function AuthProvider({ children }) {
   }
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      try {
-        setCurrentUser(user);
-        
-        if (user) {
-          const userRef = doc(db, "users", user.uid);
-          
-          // Перевірка існування юзера
-          const docSnap = await getDoc(userRef);
-          if (!docSnap.exists()) {
-            await setDoc(userRef, { 
-              balance: 0, 
-              email: user.email, 
-              name: user.displayName 
-            });
-          }
-
-          // Слухаємо баланс
-          onSnapshot(userRef, (doc) => {
-            setUserData(doc.data());
-          });
-        } else {
-          setUserData(null);
-        }
-      } catch (error) {
-        console.error("Помилка авторизації або БД:", error);
-      } finally {
-        // 👇 ЦЕЙ РЯДОК ГАРАНТУЄ, ЩО БІЛИЙ ЕКРАН ЗНИКНЕ
-        setLoading(false);
+    let stopWallet;
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      stopWallet?.();
+      setCurrentUser(user);
+      setUserData(null);
+      setLoading(false);
+      if (user) {
+        callShop("ensureProfile", {}).catch(() => console.warn("Профіль тимчасово недоступний."));
+        stopWallet = onSnapshot(doc(db, "wallets", user.uid), snapshot => {
+          if (auth.currentUser?.uid === user.uid) setUserData(snapshot.data() || {balance: 0});
+        }, () => setUserData(null));
       }
     });
-    return unsubscribe;
+    return () => { stopWallet?.(); unsubscribe(); };
   }, []);
 
   const value = {

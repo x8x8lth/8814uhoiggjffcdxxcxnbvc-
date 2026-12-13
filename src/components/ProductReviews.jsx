@@ -1,3 +1,4 @@
+import { callShop } from '../shopApi'
 import React, { useState, useEffect } from 'react'
 import { 
   Box, Heading, Text, Button, VStack, HStack, Avatar, 
@@ -9,7 +10,7 @@ import { FiCheckCircle, FiAlertCircle, FiMessageSquare } from 'react-icons/fi'
 
 import { auth, db, googleProvider } from '../firebase' 
 import { onAuthStateChanged, signInWithPopup } from 'firebase/auth'
-import { collection, addDoc, query, where, onSnapshot, orderBy, serverTimestamp } from 'firebase/firestore'
+import { collection, query, where, onSnapshot, orderBy } from 'firebase/firestore'
 
 function ProductReviews({ product }) {
   const toast = useToast()
@@ -94,16 +95,7 @@ function ProductReviews({ product }) {
     }
 
     try {
-      await addDoc(collection(db, "reviews"), {
-        productId: String(product.id),
-        userId: user.uid,
-        userName: user.displayName || "Користувач",
-        userPhoto: user.photoURL,
-        text: newReview.text,
-        rating: newReview.rating,
-        createdAt: serverTimestamp(),
-        date: new Date().toLocaleDateString()
-      })
+      await callShop('publishReview', {type:'product', productId:String(product.id), text:newReview.text, rating:newReview.rating})
 
       setNewReview({ text: '', rating: 5 })
       setIsFormOpen(false)
@@ -192,7 +184,7 @@ function ProductReviews({ product }) {
                     ))}
                   </HStack>
                 </HStack>
-                <Textarea 
+                <Textarea maxLength={2000} 
                   placeholder="Ваші враження..." 
                   value={newReview.text}
                   onChange={(e) => setNewReview({...newReview, text: e.target.value})}
@@ -231,7 +223,7 @@ function ProductReviews({ product }) {
                           </HStack>
                       </Box>
                     </HStack>
-                    <Badge fontSize="xs" colorScheme="gray" borderRadius="8px" px={2}>{review.date}</Badge>
+                    <Badge fontSize="xs" colorScheme="gray" borderRadius="8px" px={2}>{review.createdAt?.toDate?.().toLocaleDateString("uk-UA") || review.date}</Badge>
                   </Flex>
                   <Text color="gray.700" fontSize="md" lineHeight="1.6" pl={10}>
                     {review.text}

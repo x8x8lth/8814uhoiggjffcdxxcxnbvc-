@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react'
 import { useToast, Box, Flex, Text } from '@chakra-ui/react'
+import { fetchProducts } from '../sheets'
 import { FiAlertCircle, FiCheckCircle } from 'react-icons/fi'
 
 const CartContext = createContext()
@@ -148,12 +149,23 @@ export const CartProvider = ({ children }) => {
     )
   }
 
+  const refreshPrices = async () => {
+    const catalog = new Map((await fetchProducts()).map(product => [product.id, product]))
+    setCart(previous => previous.map(item => {
+      const product = catalog.get(item.originalId || item.id)
+      if (!product) return item
+      const options = product.category === 'liquids' ? (item.selectedOptions || []) : []
+      return {...item, ...product, selectedOptions: options, basePrice: product.price,
+        price: product.price + options.reduce((sum, opt) => sum + Number(opt.price), 0), quantity: item.quantity}
+    }))
+  }
+
   const clearCart = () => setCart([])
 
   const totalPrice = cart.reduce((acc, item) => acc + item.price * (item.quantity || 1), 0)
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, removeFromCart, increaseQuantity, decreaseQuantity, clearCart, totalPrice }}>
+    <CartContext.Provider value={{ cart, addToCart, removeFromCart, increaseQuantity, decreaseQuantity, clearCart, totalPrice, refreshPrices }}>
       {children}
     </CartContext.Provider>
   )

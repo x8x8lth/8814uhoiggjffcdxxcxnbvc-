@@ -16,14 +16,15 @@ export const fetchProducts = async () => {
 
       return {
         ...row,
-        id: String(doc.id).trim(),
+        id: doc.id,
+        price: Number(row.price),
         fullName: fullName,
         category: row.category ? row.category.trim().toLowerCase() : "",
         label: row.label || row.labels || "",
         tasteGroup: row.tasteGroup || row.taste_group || "",
         groupId: row.groupId || row.group_id || row['Group ID'] || row.GroupId || null,
         // 👇 ОСЬ ЦЕЙ РЯДОК ВСЕ ЛАГОДИТЬ
-        stockCount: Number(row.quantity) || 100 
+        stockCount: row.quantity == null || row.quantity === "" ? 100 : Number(row.quantity) 
       };
     });
     

@@ -24,3 +24,10 @@ dist-ssr
 *.sw?
 
 .env
+.env.*
+!.env.example
+.secret*
+.firebase/
+*-debug.log*
+!functions/.secret.local.example
+reviewed-balances.json
